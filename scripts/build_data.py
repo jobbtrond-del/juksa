@@ -22,6 +22,7 @@ from datetime import date, datetime, timezone
 BASE_URL = "https://register.fiskeridir.no/uttrekk/"
 JUKSA = {"33"}
 GARN = {"20", "21", "22"}
+ALLGEAR = {"2", "3"}   # salgslag der alle redskaper og arter tas med (Fiskehav)
 MINE = set()   # registreringsmerker (normalisert) som får full seddelliste i mine.json
 SALGSLAG = {"6": "Surofi", "7": "Norges Råfisklag", "3": "Fiskehav (Rogaland)", "2": "Fiskehav (Skagerak)", "8": "Norges Sildesalgslag"}
 
@@ -197,6 +198,7 @@ def process_zip(zpath):
                 # Norges Sildesalgslag: makrell tatt på garn eller dorg
                 is_mak = (sl == "8" and "makrell" in art.lower() and not is_juksa and
                           (red in GARN or "dorg" in rname.lower() or "garn" in rname.lower()))
+                is_all = sl in ALLGEAR
                 if MINE and norm_reg(g(row, "reg")) in MINE:
                     dm = parse_date(g(row, "fangstdato")) or parse_date(g(row, "landingsdato"))
                     my, mw = year_week(dm) if dm else (None, None)
@@ -207,9 +209,9 @@ def process_zip(zpath):
                         (g(row, "mottak") or "").strip(), (g(row, "kommune") or "").strip(),
                         "%s-%s" % (code(g(row, "ho_kode")) or "?", code(g(row, "lok_kode")) or "?"),
                         (g(row, "navn") or "").strip(), (g(row, "reg") or "").strip(),
-                        1 if (is_juksa or is_mak) else 0,
+                        1 if (is_juksa or is_mak or is_all) else 0,
                     ])
-                if not (is_juksa or is_mak):
+                if not (is_juksa or is_mak or is_all):
                     continue
                 gear = "Juksa/pilk" if is_juksa else (rname or ("Redskap " + red)).capitalize()
                 kg = num(g(row, "rundvekt")) if "rundvekt" in idx else None
@@ -259,7 +261,7 @@ def process_zip(zpath):
 
 
 def get_year(year, args, refresh):
-    cache = os.path.join(args.cache_dir, "agg4_%d.json" % year) if args.cache_dir else None
+    cache = os.path.join(args.cache_dir, "agg5_%d.json" % year) if args.cache_dir else None
     if cache and os.path.exists(cache) and not refresh:
         print("%d: bruker lagret resultat" % year, flush=True)
         with open(cache, encoding="utf-8") as f:
