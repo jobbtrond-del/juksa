@@ -1,0 +1,54 @@
+name: Oppdater juksa-data og publiser
+
+on:
+  schedule:
+    - cron: "20 5 * * *"   # hver morgen ca. 06:20 norsk tid
+  workflow_dispatch:        # lar deg starte manuelt
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  bygg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Hent lagrede år (slipper å laste ned gamle år hver dag)
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: juksa-cache-${{ github.run_id }}
+          restore-keys: juksa-cache-
+
+      - name: Bygg data fra Fiskeridirektoratet
+        run: python scripts/build_data.py --out _site/data/juksa.json --years 5
+
+      - name: Legg til nettsiden
+        run: cp index.html _site/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  publiser:
+    needs: bygg
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
