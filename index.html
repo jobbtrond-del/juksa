@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%230d3a4a%22/%3E%3Cpath%20d=%22M10%2032c8-12%2020-16%2030-10l10-8v36l-10-8c-10%206-22%202-30-10z%22%20fill=%22%23e0a030%22/%3E%3Ccircle%20cx=%2221%22%20cy=%2229%22%20r=%222.6%22%20fill=%22%230d3a4a%22/%3E%3Cpath%20d=%22M34%2024c3%205%203%2011%200%2016%22%20stroke=%22%230d3a4a%22%20stroke-width=%222.4%22%20fill=%22none%22%20stroke-linecap=%22round%22/%3E%3C/svg%3E">
 <title>Juksa – hvor fiskes og landes det?</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
@@ -21,7 +22,10 @@
   .filters select, .filters input, .filters button, details summary { font:inherit; font-size:14px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
   .filters input[type=number] { width:70px; }
   button { cursor:pointer; }
-  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.primary, button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .filters select.chg, .filters input.chg, details.chg > summary { border-color:var(--accent); background:#e8f2f6; font-weight:600; }
+  .chip { display:inline-block; background:#e8f2f6; border:1px solid #bcd6e0; border-radius:12px; padding:2px 10px; margin:2px 4px 2px 0; font-size:13px; }
+  .warn { color:#a33; font-weight:600; margin-left:6px; }
   details { position:relative; }
   details summary { cursor:pointer; list-style:none; }
   details .pop { position:absolute; z-index:1000; top:38px; left:0; min-width:230px; max-height:320px; overflow:auto; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px; box-shadow:0 6px 20px rgba(0,0,0,.15); }
@@ -65,21 +69,22 @@
   </details>
   <div class="card filters" id="filters" hidden>
     <details id="spDet"><summary>Art</summary><div class="pop" id="spList"></div></details>
-    <label>Salgslag<select id="slSel"></select></label>
-    <label>Redskap<select id="geSel"></select></label>
+    <label>Salgslag<select id="slSel" autocomplete="off"></select></label>
+    <label>Redskap<select id="geSel" autocomplete="off"></select></label>
     <details id="yrDet"><summary>År</summary><div class="pop" id="yrList"></div></details>
-    <label>Fra uke<input type="number" id="w1" min="1" max="53"></label>
-    <label>Til uke<input type="number" id="w2" min="1" max="53"></label>
+    <label>Fra uke<input type="number" id="w1" autocomplete="off" min="1" max="53"></label>
+    <label>Til uke<input type="number" id="w2" autocomplete="off" min="1" max="53"></label>
     <button id="mkBtn" title="Makrell på garn og dorg levert til Norges Sildesalgslag">Makrell garn/dorg</button>
     <button id="akBtn" title="Alle fiskeslag tatt på juksa/pilk">Alle arter på juksa</button>
     <button id="jkBtn" title="Tilbake til torsk på juksa">Torsk på juksa</button>
     <button id="yrNow" title="Viser bare siste år i dataene">Bare i år</button>
     <button id="yrAll">Alle år</button>
-    <button id="nowBtn" class="primary" title="Viser uken vi er i nå og tre uker før og etter">Samme tid som nå</button>
+    <button id="nowBtn" title="Viser uken vi er i nå og tre uker før og etter">Samme tid som nå</button>
     <button id="allBtn">Hele året</button>
-    <label>Landing i fylke<select id="fySel"></select></label>
-    <label>Båtstørrelse<select id="lnSel"></select></label>
-    <label>Min båt<input type="search" id="boatIn" placeholder="navn eller merke" style="width:160px"></label>
+    <button id="rsBtn" title="Tilbake til standardvalg: torsk på juksa, alle år, hele året">Nullstill alt</button>
+    <label>Landing i fylke<select id="fySel" autocomplete="off"></select></label>
+    <label>Båtstørrelse<select id="lnSel" autocomplete="off"></select></label>
+    <label>Min båt<input type="search" id="boatIn" autocomplete="off" placeholder="navn eller merke" style="width:160px"></label>
   </div>
 
   <div class="kpis" id="kpis"></div>
@@ -107,7 +112,7 @@ const nf = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 1});
 const ni = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 0});
 const tonn = kg => nf.format(kg / 1000);
 const PALETTE = ['#a9bfca', '#7ea3b6', '#4c8aa8', '#e0a030', '#c0392b', '#6a4c93', '#2a9d8f'];
-let D, curYear, curWeek, map, layer, areaMarkers = {};
+let D, curYear, curWeek, map, layer, areaMarkers = {}, torskSet, juksaIdx;
 const state = { sp: new Set(), sl: 'alle', ge: 'juksa', years: new Set(), w1: 1, w2: 53, fylke: '', len: '', boat: '' };
 let boatSort = { k: 'kg', dir: -1 };
 
@@ -150,14 +155,14 @@ function init(data) {
   $('spList').innerHTML = '<div style="margin-bottom:6px"><button data-all="1">Alle</button> <button data-all="0">Ingen</button></div>' +
     spOrder.map(i => '<label><input type="checkbox" data-sp="' + i + '" checked> ' + esc(D.species[i]) + '</label>').join('');
   spOrder.forEach(i => state.sp.add(i));
-  const torskSet = new Set(spOrder.filter(i => /torsk/i.test(D.species[i]) && !/polar/i.test(D.species[i])));
+  torskSet = new Set(spOrder.filter(i => /torsk/i.test(D.species[i]) && !/polar/i.test(D.species[i])));
   if (torskSet.size) { state.sp = torskSet; document.querySelectorAll('[data-sp]').forEach(c => { c.checked = torskSet.has(+c.dataset.sp); }); }
 
   $('yrList').innerHTML = meta.years.map(y => '<label><input type="checkbox" data-yr="' + y + '" checked> ' + y + '</label>').join('');
   meta.years.forEach(y => state.years.add(y));
 
   D.redskap = D.redskap || ['Juksa/pilk'];
-  const juksaIdx = Math.max(0, D.redskap.indexOf('Juksa/pilk'));
+  juksaIdx = Math.max(0, D.redskap.indexOf('Juksa/pilk'));
   state.ge = String(juksaIdx);
   $('geSel').innerHTML = '<option value="alle">Alle</option>' + D.redskap.map((g, i) => '<option value="' + i + '">' + esc(g) + '</option>').join('');
   $('geSel').value = state.ge;
@@ -187,6 +192,11 @@ function init(data) {
     setSp(mk); state.sl = '8'; $('slSel').value = '8'; state.ge = 'alle'; $('geSel').value = 'alle';
     setYears(D.meta.years, true); setWeeks(1, 53); update();
   };
+  $('rsBtn').onclick = () => {
+    setSp(torskSet); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = String(juksaIdx); $('geSel').value = state.ge;
+    state.fylke = ''; $('fySel').value = ''; state.len = ''; $('lnSel').value = ''; state.boat = ''; $('boatIn').value = ''; saved = null;
+    setYears(D.meta.years, true); setWeeks(1, 53); update();
+  };
   $('akBtn').onclick = () => {
     setSp(new Set(D.species.map((n, i) => i))); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = String(juksaIdx); $('geSel').value = state.ge; update();
   };
@@ -204,10 +214,10 @@ function init(data) {
     state.boat = nk(e.target.value);
     if (state.boat && !had) {
       // Når du søker på en båt: vis alle år, hele året og alle salgslag
-      saved = { years: [...state.years], w1: state.w1, w2: state.w2, sl: state.sl, ge: state.ge };
-      setYears(D.meta.years, true); setWeeks(1, 53); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = 'alle'; $('geSel').value = 'alle';
+      saved = { sp: new Set(state.sp), years: [...state.years], w1: state.w1, w2: state.w2, sl: state.sl, ge: state.ge };
+      setSp(new Set(D.species.map((n, i) => i))); setYears(D.meta.years, true); setWeeks(1, 53); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = 'alle'; $('geSel').value = 'alle';
     } else if (!state.boat && had && saved) {
-      setYears(saved.years, true); setWeeks(saved.w1, saved.w2); state.sl = saved.sl; $('slSel').value = saved.sl; state.ge = saved.ge; $('geSel').value = saved.ge; saved = null;
+      setSp(saved.sp); setYears(saved.years, true); setWeeks(saved.w1, saved.w2); state.sl = saved.sl; $('slSel').value = saved.sl; state.ge = saved.ge; $('geSel').value = saved.ge; saved = null;
     }
     update();
   };
@@ -236,6 +246,7 @@ function pass(r, useYears, useWeeks) {
 
 function update() {
   const rows = D.rows.filter(r => pass(r, true, true));
+  syncUi();
   renderKpis(rows);
   renderMap(rows);
   renderSeason();
@@ -244,11 +255,34 @@ function update() {
   renderLanding(rows);
   renderBoats(rows);
   renderMine(rows);
-  renderSel();
+  renderSel(rows);
   $('foot').innerHTML = 'Kilde: ' + esc(D.meta.kilde) + '. Tallene er rundvekt i kg/tonn fra sluttsedler og kommer med noen dagers forsinkelse. Fangstområdet er hovedområde og lokasjonsrute fra sluttseddelen og har variabel kvalitet. Ved flere områder på samme tur står bare det viktigste. Dette er historikk som hjelpemiddel til planlegging, ikke en garanti for hvor fisken står nå.';
 }
 
-function renderSel() {
+function sameSet(a, b) { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; }
+function syncUi() {
+  const allSp = new Set(D.species.map((n, i) => i)), allY = D.meta.years;
+  const mk = new Set(D.species.map((n, i) => /makrell/i.test(n) ? i : -1).filter(i => i >= 0));
+  const on = (id, v) => $(id).classList.toggle('on', !!v);
+  const jk = state.ge === String(juksaIdx) && state.sl === 'alle';
+  on('jkBtn', jk && sameSet(state.sp, torskSet));
+  on('akBtn', jk && sameSet(state.sp, allSp));
+  on('mkBtn', state.sl === '8' && state.ge === 'alle' && sameSet(state.sp, mk));
+  on('yrNow', state.years.size === 1 && state.years.has(curYear));
+  on('yrAll', state.years.size === allY.length);
+  on('allBtn', state.w1 === 1 && state.w2 === 53);
+  on('nowBtn', state.w1 === Math.max(1, curWeek - 3) && state.w2 === Math.min(53, curWeek + 3));
+  const chg = (el, v) => el.classList.toggle('chg', !!v);
+  chg($('slSel'), state.sl !== 'alle'); chg($('geSel'), state.ge !== 'alle'); chg($('fySel'), state.fylke); chg($('lnSel'), state.len); chg($('boatIn'), state.boat);
+  chg($('w1'), state.w1 !== 1); chg($('w2'), state.w2 !== 53);
+  const nsp = state.sp.size;
+  $('spDet').querySelector('summary').textContent = 'Art: ' + (nsp === D.species.length ? 'alle' : nsp === 1 ? D.species[[...state.sp][0]] : nsp + ' valgt');
+  chg($('spDet'), nsp !== D.species.length);
+  $('yrDet').querySelector('summary').textContent = 'År: ' + (state.years.size === allY.length ? 'alle' : state.years.size + ' av ' + allY.length);
+  chg($('yrDet'), state.years.size !== allY.length);
+}
+
+function renderSel(rows) {
   const ys = [...state.years].sort(), allY = D.meta.years;
   const sp = state.sp.size === D.species.length ? 'alle arter' : state.sp.size <= 3 ? [...state.sp].map(i => D.species[i]).join(', ') : state.sp.size + ' arter';
   const yr = ys.length === allY.length ? allY[0] + '–' + allY[allY.length - 1] + ' (alle år samlet)' : (ys.join(', ') || 'ingen år');
@@ -256,7 +290,7 @@ function renderSel() {
   if (state.fylke) parts.push('landing i ' + state.fylke);
   if (state.len) parts.push(state.len);
   if (state.boat) parts.push('båt: «' + $('boatIn').value.trim() + '»');
-  $('sel').innerHTML = '<b>Utvalget nå:</b> ' + esc(parts.join(' · '));
+  $('sel').innerHTML = '<b>Utvalget nå:</b> ' + parts.map(x => '<span class="chip">' + esc(x) + '</span>').join('') + (rows && !rows.length ? '<span class="warn">Ingen treff. Sjekk Art, Redskap og Salgslag, eller trykk Nullstill alt.</span>' : '');
 }
 
 function renderMine(rows) {
