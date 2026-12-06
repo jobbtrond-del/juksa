@@ -98,6 +98,8 @@
     <div class="card"><h2>Hvor landes fangsten <small>kommune</small></h2><div id="kom"></div></div>
     <div class="card"><h2>Mottak <small>kjøper / godkjenningsnummer</small></h2><div id="mot"></div></div>
     <div class="card full" id="mineCard" hidden><h2>Min båt – uke for uke <small>rundvekt per år, uke, art og område. Sammenlign med sluttsedlene dine.</small></h2><div id="mine"></div></div>
+    <div class="card"><h2>Arter i utvalget <small>tonn rundvekt</small></h2><div id="arter"></div></div>
+    <div class="card full" id="sedCard" hidden><h2>Seddelliste for båten <small>hver enkelt seddel, så du kan sjekke mot dine egne sedler</small></h2><div id="sed"></div></div>
     <div class="card full"><h2>Båter <small>trykk på overskriftene for å sortere</small></h2><div id="boats"></div></div>
   </div>
   <p class="note" id="foot"></p>
@@ -112,7 +114,7 @@ const nf = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 1});
 const ni = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 0});
 const tonn = kg => nf.format(kg / 1000);
 const PALETTE = ['#a9bfca', '#7ea3b6', '#4c8aa8', '#e0a030', '#c0392b', '#6a4c93', '#2a9d8f'];
-let D, curYear, curWeek, map, layer, areaMarkers = {}, torskSet, juksaIdx;
+let M = null, D, curYear, curWeek, map, layer, areaMarkers = {}, torskSet, juksaIdx;
 const state = { sp: new Set(), sl: 'alle', ge: 'juksa', years: new Set(), w1: 1, w2: 53, fylke: '', len: '', boat: '' };
 let boatSort = { k: 'kg', dir: -1 };
 
@@ -128,6 +130,7 @@ const nk = s => String(s || '').toLowerCase().replace(/[^a-z0-9æøå]/g, '').re
 const LEN_GROUPS = ['Under 11 m', '11–14,9 m', '15–20,9 m', '21 m og over', 'Ukjent lengde'];
 const areaLabel = a => (a.hoName ? a.hoName + ' ' : '') + '(' + a.k + ')';
 
+fetch('data/mine.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { M = j; if (D) update(); }).catch(() => {});
 fetch('data/juksa.json', { cache: 'no-cache' })
   .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
   .then(init)
@@ -255,8 +258,10 @@ function update() {
   renderLanding(rows);
   renderBoats(rows);
   renderMine(rows);
+  renderArter(rows);
+  renderSed();
   renderSel(rows);
-  $('foot').innerHTML = 'Kilde: ' + esc(D.meta.kilde) + '. Tallene er rundvekt i kg/tonn fra sluttsedler og kommer med noen dagers forsinkelse. Fangstområdet er hovedområde og lokasjonsrute fra sluttseddelen og har variabel kvalitet. Ved flere områder på samme tur står bare det viktigste. Dette er historikk som hjelpemiddel til planlegging, ikke en garanti for hvor fisken står nå.';
+  $('foot').innerHTML = 'Kilde: ' + esc(D.meta.kilde) + '. Tallene er rundvekt i kg/tonn fra sluttsedler og kommer med noen dagers forsinkelse. Fangstområdet er hovedområde og lokasjonsrute fra sluttseddelen og har variabel kvalitet. Ved flere områder på samme tur står bare det viktigste. Antall «leveringer» og «seddellinjer» i tabeller og kart kan telle en seddel flere ganger når den har flere arter eller områder. Den nøyaktige listen over sedler for din egen båt står i Seddelliste. Dette er historikk som hjelpemiddel til planlegging, ikke en garanti for hvor fisken står nå.';
 }
 
 function sameSet(a, b) { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; }
@@ -293,6 +298,34 @@ function renderSel(rows) {
   $('sel').innerHTML = '<b>Utvalget nå:</b> ' + parts.map(x => '<span class="chip">' + esc(x) + '</span>').join('') + (rows && !rows.length ? '<span class="warn">Ingen treff. Sjekk Art, Redskap og Salgslag, eller trykk Nullstill alt.</span>' : '');
 }
 
+function renderArter(rows) {
+  const m = new Map(); rows.forEach(r => m.set(r[2], (m.get(r[2]) || 0) + r[7]));
+  const e = [...m.entries()].map(([i, kg]) => [D.species[i], kg]).sort((a, b) => b[1] - a[1]);
+  $('arter').innerHTML = e.length ? bars(e.slice(0, 12)) + (e.length > 12 ? '<p class="note">Viser de 12 største av ' + e.length + ' arter.</p>' : '') : '<p class="note">Ingen treff.</p>';
+}
+
+const pnum = s => { const x = parseFloat(String(s || '').replace(/\s/g, '').replace(',', '.')); return isNaN(x) ? 0 : x; };
+const dkey = s => { const m = String(s || '').match(/(\d+)\.(\d+)\.(\d+)/); return m ? m[3] + m[2].padStart(2, '0') + m[1].padStart(2, '0') : String(s || ''); };
+function renderSed() {
+  $('sedCard').hidden = true;
+  if (!state.boat || !M) return;
+  const c = {}; M.cols.forEach((k, i) => { c[k] = i; });
+  const list = M.rows.filter(r => (nk(r[c.navn]) + '|' + nk(r[c.reg])).includes(state.boat) && state.years.has(r[c.ar]) && r[c.uke] >= state.w1 && r[c.uke] <= state.w2);
+  if (!list.length) return;
+  $('sedCard').hidden = false;
+  list.sort((a, b) => dkey(b[c.landet]).localeCompare(dkey(a[c.landet])) || String(a[c.dok]).localeCompare(String(b[c.dok])));
+  const docs = new Set(list.map(r => r[c.dok])); let kg = 0; const byArt = new Map(), byYr = new Map();
+  list.forEach(r => { const k = pnum(r[c.rund]) || pnum(r[c.produkt]); kg += k; byArt.set(r[c.art], (byArt.get(r[c.art]) || 0) + k); byYr.set(r[c.ar], (byYr.get(r[c.ar]) || 0) + k); });
+  const chips = m => [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => '<span class="chip">' + esc(k) + ' ' + tonn(v) + ' t</span>').join('');
+  const hasType = list.some(r => r[c.type] !== '');
+  const mn = m => { const k = (m || '').trim().toUpperCase().replace(/ /g, ''); const nm = (D.mottakNavn || {})[m] || (D.mottakNavn || {})[k]; return nm ? nm + ' (' + m + ')' : m; };
+  $('sed').innerHTML = '<p><b>' + ni.format(docs.size) + ' sedler</b> · ' + ni.format(list.length) + ' linjer · <b>' + nf.format(kg / 1000) + ' t</b> rundvekt, for valgte år og uker. Art-, redskap- og salgslagfilteret gjelder ikke her, så du ser alle sedler for båten.</p>' +
+    '<div>' + chips(byYr) + '</div><div>' + chips(byArt) + '</div>' +
+    '<div style="max-height:520px;overflow:auto;margin-top:8px"><table><tr><th>Seddel</th><th>Landet</th><th>Fanget</th><th>Art</th><th class="n">Rundvekt kg</th><th class="n">Produktvekt kg</th><th>Redskap</th><th>Salgslag</th><th>Mottak</th><th>Landet i</th><th>Felt</th>' + (hasType ? '<th>Type</th>' : '') + '<th>I verktøyet</th></tr>' +
+    list.map(r => '<tr><td>' + esc(r[c.dok]) + (r[c.linje] ? '/' + esc(r[c.linje]) : '') + '</td><td>' + esc(r[c.landet]) + '</td><td>' + esc(r[c.fanget]) + '</td><td>' + esc(r[c.art]) + '</td><td class="n">' + ni.format(pnum(r[c.rund])) + '</td><td class="n">' + ni.format(pnum(r[c.produkt])) + '</td><td>' + esc(r[c.redskap]) + '</td><td>' + esc(D.salgslag[r[c.salgslagKode]] || r[c.salgslagKode]) + '</td><td>' + esc(mn(r[c.mottak])) + '</td><td>' + esc(tc2(r[c.kommune])) + '</td><td>' + esc(r[c.felt]) + '</td>' + (hasType ? '<td>' + esc(r[c.type]) + '</td>' : '') + '<td>' + (r[c.iVerktoy] ? 'ja' : 'nei') + '</td></tr>').join('') + '</table></div>';
+}
+const tc2 = s => (s && s === s.toUpperCase()) ? s.toLowerCase().replace(/(^|[\s\-\/'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : s;
+
 function renderMine(rows) {
   $('mineCard').hidden = !state.boat;
   if (!state.boat) return;
@@ -313,7 +346,7 @@ function renderKpis(rows) {
   let kg = 0, docs = 0; const boats = new Set(), areas = new Set();
   rows.forEach(r => { kg += r[7]; docs += r[8]; boats.add(r[6]); areas.add(r[3]); });
   $('kpis').innerHTML = [
-    [tonn(kg) + ' t', 'fangst i utvalget'], [ni.format(docs), 'leveringer'], [ni.format(boats.size), 'båter'], [ni.format(areas.size), 'fangstområder'],
+    [tonn(kg) + ' t', 'fangst i utvalget'], [ni.format(docs), 'seddellinjer'], [ni.format(boats.size), 'båter'], [ni.format(areas.size), 'fangstområder'],
     [docs ? ni.format(kg / docs) + ' kg' : '–', 'snitt per levering']
   ].map(k => '<div class="kpi"><b>' + k[0] + '</b><span>' + k[1] + '</span></div>').join('');
 }
