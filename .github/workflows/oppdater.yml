@@ -52,3 +52,14 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  holdvaaken:
+    # Hindrer at GitHub slår av daglig oppdatering etter 60 dager uten aktivitet
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Nullstill 60-dagers-fristen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/oppdater.yml/enable"
