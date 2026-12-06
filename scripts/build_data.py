@@ -22,6 +22,7 @@ from datetime import date, datetime, timezone
 BASE_URL = "https://register.fiskeridir.no/uttrekk/"
 JUKSA = {"33"}
 GARN = {"20", "21", "22"}
+MINE = set()   # registreringsmerker (normalisert) som får full seddelliste i mine.json
 SALGSLAG = {"6": "Surofi", "7": "Norges Råfisklag", "3": "Fiskehav (Rogaland)", "2": "Fiskehav (Skagerak)", "8": "Norges Sildesalgslag"}
 
 # Kolonnenavn slik de er dokumentert. Sammenligningen ignorerer store/sma
@@ -51,6 +52,8 @@ COLS = {
     "navn": ["fartoynavn"],
     "reg": ["registreringsmerkeseddel", "registreringsmerke"],
     "lengde": ["storstelengde"],
+    "dokumenttype": ["dokumenttypekode", "dokumenttype"],
+    "linje": ["linjenummer"],
 }
 REQUIRED = ["salgslag_kode", "redskap_kode"]
 # Reservelete: hvis eksakt navn ikke finnes, ta forste kolonne som inneholder alle ordene
@@ -147,10 +150,24 @@ def download(url, dest):
     return False
 
 
+def norm_reg(s):
+    return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+
+
+def year_week(d):
+    year, week = d.year, d.isocalendar()[1]
+    if d.month == 1 and week >= 52:
+        week = 1
+    elif d.month == 12 and week == 1:
+        week = 52
+    return year, week
+
+
 def process_zip(zpath):
     """Leser en ar-fil og returnerer aggregerte juksa-rader."""
     agg = defaultdict(lambda: [0.0, set()])
     other = {}
+    mine_rows = []
     max_landing = None
     total_lines = 0
     kept = 0
@@ -180,6 +197,18 @@ def process_zip(zpath):
                 # Norges Sildesalgslag: makrell tatt på garn eller dorg
                 is_mak = (sl == "8" and "makrell" in art.lower() and not is_juksa and
                           (red in GARN or "dorg" in rname.lower() or "garn" in rname.lower()))
+                if MINE and norm_reg(g(row, "reg")) in MINE:
+                    dm = parse_date(g(row, "fangstdato")) or parse_date(g(row, "landingsdato"))
+                    my, mw = year_week(dm) if dm else (None, None)
+                    mine_rows.append([
+                        g(row, "dokument"), g(row, "linje"), g(row, "dokumenttype"),
+                        (g(row, "landingsdato") or "").strip(), (g(row, "fangstdato") or "").strip(), my, mw,
+                        art, rname or red, red, sl, (g(row, "rundvekt") or "").strip(), (g(row, "produktvekt") or "").strip(),
+                        (g(row, "mottak") or "").strip(), (g(row, "kommune") or "").strip(),
+                        "%s-%s" % (code(g(row, "ho_kode")) or "?", code(g(row, "lok_kode")) or "?"),
+                        (g(row, "navn") or "").strip(), (g(row, "reg") or "").strip(),
+                        1 if (is_juksa or is_mak) else 0,
+                    ])
                 if not (is_juksa or is_mak):
                     continue
                 gear = "Juksa/pilk" if is_juksa else (rname or ("Redskap " + red)).capitalize()
@@ -226,11 +255,11 @@ def process_zip(zpath):
                 kept += 1
     print("  %d linjer lest, %d juksa-linjer, %d grupper" % (total_lines, kept, len(agg)), flush=True)
     rows = [list(k) + [round(v[0]), len(v[1])] for k, v in agg.items()]
-    return {"maxLanding": max_landing.isoformat() if max_landing else None, "rows": rows, "other": {k: round(v) for k, v in other.items()}}
+    return {"maxLanding": max_landing.isoformat() if max_landing else None, "rows": rows, "other": {k: round(v) for k, v in other.items()}, "mine": mine_rows}
 
 
 def get_year(year, args, refresh):
-    cache = os.path.join(args.cache_dir, "agg3_%d.json" % year) if args.cache_dir else None
+    cache = os.path.join(args.cache_dir, "agg4_%d.json" % year) if args.cache_dir else None
     if cache and os.path.exists(cache) and not refresh:
         print("%d: bruker lagret resultat" % year, flush=True)
         with open(cache, encoding="utf-8") as f:
@@ -361,10 +390,12 @@ def main():
     ap.add_argument("--refresh-years", type=int, default=2, help="antall siste ar som lastes ned på nytt hver gang")
     ap.add_argument("--cache-dir", default="cache")
     ap.add_argument("--base-url", default=BASE_URL)
+    ap.add_argument("--mine", default="VA0009K", help="registreringsmerker (komma) som får full seddelliste")
     ap.add_argument("--this-year", type=int, default=date.today().year)
     args = ap.parse_args()
     if not args.base_url.endswith("/"):
         args.base_url += "/"
+    MINE.update(norm_reg(x) for x in args.mine.split(",") if x.strip())
 
     years = list(range(args.this_year - args.years + 1, args.this_year + 1))
     results = []
@@ -381,6 +412,13 @@ def main():
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    mine_all = []
+    for res in results:
+        mine_all += res.get("mine") or []
+    mine_path = os.path.join(os.path.dirname(args.out) or ".", "mine.json")
+    with open(mine_path, "w", encoding="utf-8") as f:
+        json.dump({"updated": data["meta"]["updated"], "cols": ["dok", "linje", "type", "landet", "fanget", "ar", "uke", "art", "redskap", "redskapKode", "salgslagKode", "rund", "produkt", "mottak", "kommune", "felt", "navn", "reg", "iVerktoy"], "rows": mine_all}, f, ensure_ascii=False, separators=(",", ":"))
+    print("Skrev %s: %d sedelrader for egne båter" % (mine_path, len(mine_all)), flush=True)
     print("Skrev %s: %d rader, siste landing %s" % (args.out, data["meta"]["rows"], data["meta"]["latestLanding"]))
 
 
