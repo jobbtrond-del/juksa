@@ -174,8 +174,21 @@ function init(data) {
   $('slSel').onchange = e => { state.sl = e.target.value; update(); };
   $('fySel').onchange = e => { state.fylke = e.target.value; update(); };
   $('lnSel').onchange = e => { state.len = e.target.value; update(); };
-  $('boatIn').oninput = e => { state.boat = nk(e.target.value); update(); };
-  const setYears = ys => { state.years = new Set(ys); document.querySelectorAll('[data-yr]').forEach(c => { c.checked = state.years.has(+c.dataset.yr); }); update(); };
+  const setYears = (ys, noUpd) => { state.years = new Set(ys); document.querySelectorAll('[data-yr]').forEach(c => { c.checked = state.years.has(+c.dataset.yr); }); if (!noUpd) update(); };
+  const setWeeks = (a, b) => { state.w1 = a; state.w2 = b; $('w1').value = a; $('w2').value = b; };
+  let saved = null;
+  $('boatIn').oninput = e => {
+    const had = !!state.boat;
+    state.boat = nk(e.target.value);
+    if (state.boat && !had) {
+      // Når du søker på en båt: vis alle år, hele året og begge salgslag
+      saved = { years: [...state.years], w1: state.w1, w2: state.w2, sl: state.sl };
+      setYears(D.meta.years, true); setWeeks(1, 53); state.sl = 'alle'; $('slSel').value = 'alle';
+    } else if (!state.boat && had && saved) {
+      setYears(saved.years, true); setWeeks(saved.w1, saved.w2); state.sl = saved.sl; $('slSel').value = saved.sl; saved = null;
+    }
+    update();
+  };
   $('yrNow').onclick = () => setYears([curYear]);
   $('yrAll').onclick = () => setYears(D.meta.years);
   $('w1').onchange = $('w2').onchange = () => { state.w1 = Math.max(1, Math.min(53, +$('w1').value || 1)); state.w2 = Math.max(state.w1, Math.min(53, +$('w2').value || 53)); $('w1').value = state.w1; $('w2').value = state.w2; update(); };
