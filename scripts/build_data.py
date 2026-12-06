@@ -237,7 +237,55 @@ def get_year(year, args, refresh):
     return res
 
 
-def build(results):
+BUYER_URL = "https://api.fiskeridir.no/buyer-api/v1/locations"
+
+
+def load_buyer_names(cache_dir):
+    """Henter godkjenningsnummer -> kjopernavn fra Fiskeridirektoratets kjoperregister.
+    Feiler stille: uten navn viser siden bare godkjenningsnummeret."""
+    cache = os.path.join(cache_dir, "buyers.json") if cache_dir else None
+    try:
+        locs, page = [], 1
+        while page <= 80:
+            url = "%s?page=%d&per_page=1000" % (BUYER_URL, page)
+            req = urllib.request.Request(url, headers={"User-Agent": "juksa-analyse/1.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = json.load(r)
+            if not data:
+                break
+            locs += data
+            if len(data) < 1000:
+                break
+            page += 1
+        byid = {l.get("locationId"): l for l in locs}
+        names = {}
+        for l in locs:
+            nums = [n.strip().upper().replace(" ", "") for n in (l.get("approvalNumbers") or "").split(",") if n.strip()]
+            if not nums:
+                continue
+            name, p, hops = l.get("name"), l, 0
+            while not name and p.get("parent") in byid and hops < 5:
+                p = byid[p["parent"]]
+                name = p.get("name")
+                hops += 1
+            if name:
+                for n in nums:
+                    names.setdefault(n, name)
+        print("Kjøperregisteret: %d steder, %d godkjenningsnumre med navn" % (len(locs), len(names)), flush=True)
+        if cache and names:
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(cache, "w", encoding="utf-8") as f:
+                json.dump(names, f, ensure_ascii=False)
+        return names
+    except Exception as e:  # noqa: BLE001
+        print("Kjøperregisteret kunne ikke leses (%s). Viser bare numre." % e, flush=True)
+        if cache and os.path.exists(cache):
+            with open(cache, encoding="utf-8") as f:
+                return json.load(f)
+        return {}
+
+
+def build(results, buyer_names=None):
     sp_l, ar_l, ko_l, mo_l, ve_l = [], [], [], [], []
     sp_i, ar_i, ko_i, mo_i, ve_i = {}, {}, {}, {}, {}
 
@@ -263,7 +311,14 @@ def build(results):
                 ve_l[vi]["len"] = lengde
             out_rows.append([year, week, si, ai, ki, mi, vi, kg, docs, int(sl)])
     years = sorted({r[0] for r in out_rows})
+    mottak_navn = {}
+    for m in mo_l:
+        key = (m or "").strip().upper().replace(" ", "")
+        nm = (buyer_names or {}).get(key)
+        if nm:
+            mottak_navn[m] = nm
     return {
+        "mottakNavn": mottak_navn,
         "meta": {
             "updated": datetime.now(timezone.utc).isoformat(timespec="minutes"),
             "latestLanding": latest,
@@ -304,7 +359,7 @@ def main():
         results.append(res)
     if not results:
         sys.exit("Ingen data hentet.")
-    data = build(results)
+    data = build(results, load_buyer_names(args.cache_dir))
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
