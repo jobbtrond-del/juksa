@@ -41,7 +41,7 @@
   tr.click { cursor:pointer; }
   tr.click:hover { background:#eef5f8; }
   .bar { display:flex; align-items:center; gap:8px; margin:3px 0; font-size:14px; }
-  .bar .lbl { width:150px; flex:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar .lbl { width:230px; flex:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .bar .track { flex:1; background:#edf2f5; border-radius:4px; height:16px; }
   .bar .fill { background:var(--accent); height:100%; border-radius:4px; }
   .bar .val { width:70px; text-align:right; font-variant-numeric:tabular-nums; flex:none; }
@@ -51,7 +51,7 @@
   .legend { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:13px; margin-top:6px; }
   .legend i { display:inline-block; width:18px; height:4px; border-radius:2px; vertical-align:middle; margin-right:5px; }
   .err { padding:20px; color:var(--warm); }
-  @media (max-width:900px) { .grid { grid-template-columns:1fr; } #map { height:340px; } .bar .lbl { width:105px; } }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } #map { height:340px; } .bar .lbl { width:130px; } }
 </style>
 </head>
 <body>
@@ -60,6 +60,9 @@
   <p id="sub">Laster data …</p>
 </header>
 <main>
+  <details class="card" id="help"><summary>Slik bruker du siden</summary>
+    <p class="note">Velg art, år og uker i filtrene. Kartet, sesongkurven og listene under viser bare det du har valgt. «Samme tid som nå» viser uken vi er i og tre uker før og etter, for alle år du har valgt. Tallene er rundvekt fra sluttsedlene (juksa, Norges Råfisklag og Surofi), og oppdateres hver natt. Skriv båtnavn eller fiskerimerke i «Min båt» for å se bare din egen fangst. Tøm feltet for å se alle.</p>
+  </details>
   <div class="card filters" id="filters" hidden>
     <details id="spDet"><summary>Art</summary><div class="pop" id="spList"></div></details>
     <label>Salgslag<select id="slSel"></select></label>
