@@ -30,8 +30,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cache
-          key: juksa-cache-${{ github.run_id }}
-          restore-keys: juksa-cache-
+          key: juksa-cache-v2-${{ github.run_id }}
+          restore-keys: juksa-cache-v2-
 
       - name: Bygg data fra Fiskeridirektoratet
         run: python scripts/build_data.py --out _site/data/juksa.json --years 15
