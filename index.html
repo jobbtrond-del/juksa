@@ -161,7 +161,7 @@ function init(data) {
   torskSet = new Set(spOrder.filter(i => /torsk/i.test(D.species[i]) && !/polar/i.test(D.species[i])));
   if (torskSet.size) { state.sp = torskSet; document.querySelectorAll('[data-sp]').forEach(c => { c.checked = torskSet.has(+c.dataset.sp); }); }
 
-  $('yrList').innerHTML = meta.years.map(y => '<label><input type="checkbox" data-yr="' + y + '" checked> ' + y + '</label>').join('');
+  $('yrList').innerHTML = '<div style="margin-bottom:6px"><button data-yall="1">Alle år</button> <button data-yall="0">Ingen</button></div>' + meta.years.slice().reverse().map(y => '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><label><input type="checkbox" data-yr="' + y + '" checked> ' + y + '</label><button data-only="' + y + '" style="font-size:12px;padding:1px 8px">bare</button></div>').join('');
   meta.years.forEach(y => state.years.add(y));
 
   D.redskap = D.redskap || ['Juksa/pilk'];
@@ -187,6 +187,11 @@ function init(data) {
   });
   $('yrList').addEventListener('change', e => {
     if (e.target.dataset.yr) { const y = +e.target.dataset.yr; e.target.checked ? state.years.add(y) : state.years.delete(y); update(); }
+  });
+  $('yrList').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.only) { setYears([+b.dataset.only]); $('yrDet').open = false; }
+    else if (b.dataset.yall !== undefined) setYears(b.dataset.yall === '1' ? D.meta.years : []);
   });
   $('geSel').onchange = e => { state.ge = e.target.value; update(); };
   const setSp = set => { state.sp = set; document.querySelectorAll('[data-sp]').forEach(c => { c.checked = set.has(+c.dataset.sp); }); };
