@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juksa – hvor fiskes og landes det?</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg:#f3f6f8; --card:#fff; --ink:#17232b; --mut:#5d6f7a; --line:#dde5ea; --accent:#0f6d8c; --warm:#c0392b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { background:#0d3a4a; color:#fff; padding:14px 18px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:2px 0 0; color:#b9d4de; font-size:13px; }
+  main { max-width:1280px; margin:0 auto; padding:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card h2 { margin:0 0 8px; font-size:16px; }
+  .card h2 small { font-weight:400; color:var(--mut); font-size:12px; margin-left:6px; }
+  .filters { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:flex-end; }
+  .filters label { display:flex; flex-direction:column; font-size:12px; color:var(--mut); gap:3px; }
+  .filters select, .filters input, .filters button, details summary { font:inherit; font-size:14px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
+  .filters input[type=number] { width:70px; }
+  button { cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  details { position:relative; }
+  details summary { cursor:pointer; list-style:none; }
+  details .pop { position:absolute; z-index:1000; top:38px; left:0; min-width:230px; max-height:320px; overflow:auto; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px; box-shadow:0 6px 20px rgba(0,0,0,.15); }
+  details .pop label { flex-direction:row; align-items:center; color:var(--ink); font-size:14px; gap:6px; padding:2px 0; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:12px 0; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--mut); font-size:12px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .full { grid-column:1 / -1; }
+  #map { height:460px; border-radius:8px; background:#e8eef1; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--mut); font-weight:600; font-size:12px; white-space:nowrap; }
+  th.sort { cursor:pointer; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  tr.click { cursor:pointer; }
+  tr.click:hover { background:#eef5f8; }
+  .bar { display:flex; align-items:center; gap:8px; margin:3px 0; font-size:14px; }
+  .bar .lbl { width:150px; flex:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar .track { flex:1; background:#edf2f5; border-radius:4px; height:16px; }
+  .bar .fill { background:var(--accent); height:100%; border-radius:4px; }
+  .bar .val { width:70px; text-align:right; font-variant-numeric:tabular-nums; flex:none; }
+  .up { color:#1a7f37; font-weight:600; } .down { color:var(--warm); font-weight:600; }
+  .note { color:var(--mut); font-size:12px; margin-top:8px; }
+  #tip { position:fixed; pointer-events:none; background:#17232b; color:#fff; padding:6px 9px; border-radius:6px; font-size:12px; display:none; z-index:2000; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:13px; margin-top:6px; }
+  .legend i { display:inline-block; width:18px; height:4px; border-radius:2px; vertical-align:middle; margin-right:5px; }
+  .err { padding:20px; color:var(--warm); }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } #map { height:340px; } .bar .lbl { width:105px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Juksa – hvor fiskes og landes det?</h1>
+  <p id="sub">Laster data …</p>
+</header>
+<main>
+  <div class="card filters" id="filters" hidden>
+    <details id="spDet"><summary>Art</summary><div class="pop" id="spList"></div></details>
+    <label>Salgslag<select id="slSel"></select></label>
+    <details id="yrDet"><summary>År</summary><div class="pop" id="yrList"></div></details>
+    <label>Fra uke<input type="number" id="w1" min="1" max="53"></label>
+    <label>Til uke<input type="number" id="w2" min="1" max="53"></label>
+    <button id="nowBtn" class="primary" title="Viser uken vi er i nå og tre uker før og etter">Samme tid som nå</button>
+    <button id="allBtn">Hele året</button>
+    <label>Landing i fylke<select id="fySel"></select></label>
+    <label>Båtstørrelse<select id="lnSel"></select></label>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <div class="card full"><h2>Kart <small>sirkelstørrelse = fangstmengde i valgt utvalg. Rutene er grove (flere mil), ikke enkeltplasser.</small></h2><div id="map"></div></div>
+    <div class="card full"><h2>Sesong <small>tonn per uke, én linje per år</small></h2><div id="season"></div><div class="legend" id="legend"></div></div>
+    <div class="card"><h2>Aktuelt nå <small id="nowSub"></small></h2><div id="now"></div></div>
+    <div class="card"><h2>Beste områder <small>trykk på en rad for å vise den på kartet</small></h2><div id="areas"></div></div>
+    <div class="card"><h2>Hvor landes fangsten <small>kommune</small></h2><div id="kom"></div></div>
+    <div class="card"><h2>Mottak <small>Mattilsynets godkjenningsnummer</small></h2><div id="mot"></div></div>
+    <div class="card full"><h2>Båter <small>trykk på overskriftene for å sortere</small></h2><div id="boats"></div></div>
+  </div>
+  <p class="note" id="foot"></p>
+</main>
+<div id="tip"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 1});
+const ni = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 0});
+const tonn = kg => nf.format(kg / 1000);
+const PALETTE = ['#a9bfca', '#7ea3b6', '#4c8aa8', '#e0a030', '#c0392b', '#6a4c93', '#2a9d8f'];
+let D, curYear, curWeek, map, layer, areaMarkers = {};
+const state = { sp: new Set(), sl: 'alle', years: new Set(), w1: 1, w2: 53, fylke: '', len: '' };
+let boatSort = { k: 'kg', dir: -1 };
+
+function lenGroup(l) {
+  if (!l) return 'Ukjent lengde';
+  if (l < 11) return 'Under 11 m';
+  if (l < 15) return '11–14,9 m';
+  if (l < 21) return '15–20,9 m';
+  return '21 m og over';
+}
+const LEN_GROUPS = ['Under 11 m', '11–14,9 m', '15–20,9 m', '21 m og over', 'Ukjent lengde'];
+const areaLabel = a => (a.hoName ? a.hoName + ' ' : '') + '(' + a.k + ')';
+
+fetch('data/juksa.json', { cache: 'no-cache' })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(init)
+  .catch(e => { $('sub').textContent = 'Kunne ikke laste data'; $('kpis').innerHTML = '<div class="err">Fant ikke datafilen (' + esc(e.message) + '). Åpne siden via nettadressen på GitHub Pages, ikke som fil på PC-en.</div>'; });
+
+function init(data) {
+  D = data;
+  D.vessels.forEach(v => { v.lg = lenGroup(v.len); });
+  const meta = D.meta;
+  const upd = new Date(meta.updated);
+  $('sub').textContent = 'Siste landing i dataene: ' + (meta.latestLanding || 'ukjent') + ' · Oppdatert ' + upd.toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' }) + ' · Surofi og Norges Råfisklag';
+  if (meta.latestLanding) {
+    const d = new Date(meta.latestLanding + 'T00:00:00Z');
+    const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
+    curYear = t.getUTCFullYear();
+    curWeek = Math.ceil((((t - new Date(Date.UTC(curYear, 0, 1))) / 86400000) + 1) / 7);
+  } else { curYear = meta.years[meta.years.length - 1]; curWeek = 1; }
+
+  // arter sortert etter mengde
+  const spKg = {}; D.rows.forEach(r => { spKg[r[2]] = (spKg[r[2]] || 0) + r[7]; });
+  const spOrder = D.species.map((_, i) => i).sort((a, b) => (spKg[b] || 0) - (spKg[a] || 0));
+  $('spList').innerHTML = '<div style="margin-bottom:6px"><button data-all="1">Alle</button> <button data-all="0">Ingen</button></div>' +
+    spOrder.map(i => '<label><input type="checkbox" data-sp="' + i + '" checked> ' + esc(D.species[i]) + '</label>').join('');
+  spOrder.forEach(i => state.sp.add(i));
+  const torsk = spOrder.find(i => /^torsk/i.test(D.species[i]));
+  if (torsk !== undefined) { state.sp = new Set([torsk]); document.querySelectorAll('[data-sp]').forEach(c => { c.checked = (+c.dataset.sp === torsk); }); }
+
+  $('yrList').innerHTML = meta.years.map(y => '<label><input type="checkbox" data-yr="' + y + '" checked> ' + y + '</label>').join('');
+  meta.years.forEach(y => state.years.add(y));
+
+  $('slSel').innerHTML = '<option value="alle">Begge</option>' + Object.entries(D.salgslag).map(([k, v]) => '<option value="' + k + '">' + esc(v) + '</option>').join('');
+  const fylker = [...new Set(D.kommuner.map(k => k.f))].sort((a, b) => a.localeCompare(b, 'nb'));
+  $('fySel').innerHTML = '<option value="">Alle</option>' + fylker.map(f => '<option>' + esc(f) + '</option>').join('');
+  $('lnSel').innerHTML = '<option value="">Alle</option>' + LEN_GROUPS.map(f => '<option>' + f + '</option>').join('');
+  $('w1').value = 1; $('w2').value = 53;
+  $('filters').hidden = false;
+
+  $('spList').addEventListener('change', e => {
+    if (e.target.dataset.sp !== undefined) { e.target.checked ? state.sp.add(+e.target.dataset.sp) : state.sp.delete(+e.target.dataset.sp); update(); }
+  });
+  $('spList').addEventListener('click', e => {
+    if (e.target.dataset.all !== undefined) {
+      const on = e.target.dataset.all === '1'; state.sp = new Set(on ? D.species.map((_, i) => i) : []);
+      document.querySelectorAll('[data-sp]').forEach(c => { c.checked = on; }); update();
+    }
+  });
+  $('yrList').addEventListener('change', e => {
+    if (e.target.dataset.yr) { const y = +e.target.dataset.yr; e.target.checked ? state.years.add(y) : state.years.delete(y); update(); }
+  });
+  $('slSel').onchange = e => { state.sl = e.target.value; update(); };
+  $('fySel').onchange = e => { state.fylke = e.target.value; update(); };
+  $('lnSel').onchange = e => { state.len = e.target.value; update(); };
+  $('w1').onchange = $('w2').onchange = () => { state.w1 = Math.max(1, Math.min(53, +$('w1').value || 1)); state.w2 = Math.max(state.w1, Math.min(53, +$('w2').value || 53)); $('w1').value = state.w1; $('w2').value = state.w2; update(); };
+  $('allBtn').onclick = () => { state.w1 = 1; state.w2 = 53; $('w1').value = 1; $('w2').value = 53; update(); };
+  $('nowBtn').onclick = () => { state.w1 = Math.max(1, curWeek - 3); state.w2 = Math.min(53, curWeek + 3); $('w1').value = state.w1; $('w2').value = state.w2; update(); };
+  document.addEventListener('click', e => { document.querySelectorAll('details[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
+
+  initMap();
+  update();
+}
+
+function pass(r, useYears, useWeeks) {
+  if (!state.sp.has(r[2])) return false;
+  if (state.sl !== 'alle' && String(r[9]) !== state.sl) return false;
+  if (state.fylke && D.kommuner[r[4]].f !== state.fylke) return false;
+  if (state.len && D.vessels[r[6]].lg !== state.len) return false;
+  if (useYears && !state.years.has(r[0])) return false;
+  if (useWeeks && (r[1] < state.w1 || r[1] > state.w2)) return false;
+  return true;
+}
+
+function update() {
+  const rows = D.rows.filter(r => pass(r, true, true));
+  renderKpis(rows);
+  renderMap(rows);
+  renderSeason();
+  renderNow();
+  renderAreas(rows);
+  renderLanding(rows);
+  renderBoats(rows);
+  $('foot').innerHTML = 'Kilde: ' + esc(D.meta.kilde) + '. Tallene er rundvekt i kg/tonn fra sluttsedler og kommer med noen dagers forsinkelse. Fangstområdet er hovedområde og lokasjonsrute fra sluttseddelen og har variabel kvalitet. Ved flere områder på samme tur står bare det viktigste. Dette er historikk som hjelpemiddel til planlegging, ikke en garanti for hvor fisken står nå.';
+}
+
+function renderKpis(rows) {
+  let kg = 0, docs = 0; const boats = new Set(), areas = new Set();
+  rows.forEach(r => { kg += r[7]; docs += r[8]; boats.add(r[6]); areas.add(r[3]); });
+  $('kpis').innerHTML = [
+    [tonn(kg) + ' t', 'fangst i utvalget'], [ni.format(docs), 'leveringer'], [ni.format(boats.size), 'båter'], [ni.format(areas.size), 'fangstområder'],
+    [docs ? ni.format(kg / docs) + ' kg' : '–', 'snitt per levering']
+  ].map(k => '<div class="kpi"><b>' + k[0] + '</b><span>' + k[1] + '</span></div>').join('');
+}
+
+function initMap() {
+  if (typeof L === 'undefined') { $('map').innerHTML = '<div class="err">Kartet kunne ikke lastes (ingen forbindelse til kartbiblioteket).</div>'; return; }
+  map = L.map('map', { zoomControl: true }).setView([65, 12], 5);
+  L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topograatone/default/webmercator/{z}/{y}/{x}.png', { attribution: '© Kartverket', maxZoom: 18 }).addTo(map);
+  layer = L.layerGroup().addTo(map);
+}
+let fitted = false;
+function renderMap(rows) {
+  if (!map) return;
+  layer.clearLayers(); areaMarkers = {};
+  const by = new Map();
+  rows.forEach(r => {
+    const a = D.areas[r[3]]; if (a.lat == null || a.lon == null) return;
+    let o = by.get(r[3]); if (!o) { o = { kg: 0, docs: 0, boats: new Set() }; by.set(r[3], o); }
+    o.kg += r[7]; o.docs += r[8]; o.boats.add(r[6]);
+  });
+  const max = Math.max(1, ...[...by.values()].map(o => o.kg));
+  const pts = [];
+  by.forEach((o, ai) => {
+    const a = D.areas[ai];
+    const m = L.circleMarker([a.lat, a.lon], { radius: 5 + Math.sqrt(o.kg / max) * 26, color: '#0f6d8c', weight: 1, fillColor: '#0f6d8c', fillOpacity: 0.45 })
+      .bindPopup('<b>' + esc(areaLabel(a)) + '</b><br>' + tonn(o.kg) + ' t · ' + ni.format(o.docs) + ' leveringer · ' + o.boats.size + ' båter');
+    m.addTo(layer); areaMarkers[ai] = m; pts.push([a.lat, a.lon]);
+  });
+  if (pts.length && !fitted) { map.fitBounds(pts, { padding: [30, 30] }); fitted = true; }
+}
+
+function renderSeason() {
+  const years = D.meta.years.filter(y => state.years.has(y));
+  const data = {}; years.forEach(y => { data[y] = new Array(54).fill(0); });
+  D.rows.forEach(r => { if (state.years.has(r[0]) && pass(r, false, false)) data[r[0]][r[1]] += r[7] / 1000; });
+  let max = 1; years.forEach(y => data[y].forEach(v => { if (v > max) max = v; }));
+  const rawStep = max / 4, mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= rawStep); max = step * 4;
+  const W = 900, H = 300, L0 = 46, R0 = 10, T0 = 10, B0 = 28, pw = W - L0 - R0, ph = H - T0 - B0;
+  const X = w => L0 + (w - 1) / 52 * pw, Y = v => T0 + ph - v / max * ph;
+  const col = y => { const i = D.meta.years.indexOf(y), n = D.meta.years.length; return PALETTE[Math.min(PALETTE.length - 1, PALETTE.length - n + i < 0 ? i : PALETTE.length - n + i)]; };
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" id="seasonSvg" style="max-height:340px">';
+  for (let i = 0; i <= 4; i++) { const v = step * i; s += '<line x1="' + L0 + '" x2="' + (W - R0) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e3eaee"/><text x="' + (L0 - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end" font-size="11" fill="#5d6f7a">' + nf.format(v) + '</text>'; }
+  for (let w = 1; w <= 53; w += 4) s += '<text x="' + X(w) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#5d6f7a">' + w + '</text>';
+  s += '<rect x="' + X(state.w1) + '" y="' + T0 + '" width="' + Math.max(2, X(state.w2) - X(state.w1)) + '" height="' + ph + '" fill="#0f6d8c" opacity="0.08"/>';
+  years.forEach(y => {
+    const latest = y === years[years.length - 1];
+    let p = ''; for (let w = 1; w <= 53; w++) p += (w > 1 ? ' ' : '') + X(w).toFixed(1) + ',' + Y(data[y][w]).toFixed(1);
+    s += '<polyline fill="none" stroke="' + col(y) + '" stroke-width="' + (latest ? 3 : 1.8) + '" stroke-linejoin="round" points="' + p + '"/>';
+  });
+  s += '<line id="seasonCursor" y1="' + T0 + '" y2="' + (T0 + ph) + '" stroke="#17232b" stroke-opacity=".35" display="none"/>';
+  s += '<rect id="seasonHit" x="' + L0 + '" y="' + T0 + '" width="' + pw + '" height="' + ph + '" fill="transparent"/></svg>';
+  $('season').innerHTML = s;
+  $('legend').innerHTML = years.map(y => '<span><i style="background:' + col(y) + '"></i>' + y + '</span>').join('') + '<span style="color:#5d6f7a">Tonn per uke (uke 1–53). Blått felt = valgt ukeutvalg.</span>';
+  const hit = $('seasonHit'), cur = $('seasonCursor'), tip = $('tip'), svg = $('seasonSvg');
+  const move = e => {
+    const b = svg.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * W;
+    const w = Math.max(1, Math.min(53, Math.round((x - L0) / pw * 52 + 1)));
+    cur.setAttribute('x1', X(w)); cur.setAttribute('x2', X(w)); cur.setAttribute('display', 'block');
+    tip.style.display = 'block'; tip.style.left = Math.min(window.innerWidth - 170, e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+    tip.innerHTML = '<b>Uke ' + w + '</b><br>' + years.slice().reverse().map(y => y + ': ' + nf.format(data[y][w]) + ' t').join('<br>');
+  };
+  hit.addEventListener('mousemove', move); hit.addEventListener('touchmove', e => move(e.touches[0]), { passive: true });
+  hit.addEventListener('mouseleave', () => { tip.style.display = 'none'; cur.setAttribute('display', 'none'); });
+}
+
+function renderNow() {
+  const w2 = curWeek, w1 = Math.max(1, curWeek - 3);
+  $('nowSub').textContent = 'uke ' + w1 + '–' + w2 + ' ' + curYear + ' mot snittet for samme uker tidligere år';
+  const prevYears = D.meta.years.filter(y => y < curYear && state.years.has(y));
+  const cur = new Map(), prev = new Map();
+  D.rows.forEach(r => {
+    if (r[1] < w1 || r[1] > w2 || !pass(r, false, false)) return;
+    if (r[0] === curYear) cur.set(r[3], (cur.get(r[3]) || 0) + r[7]);
+    else if (prevYears.includes(r[0])) prev.set(r[3], (prev.get(r[3]) || 0) + r[7]);
+  });
+  const list = [...new Set([...cur.keys(), ...prev.keys()])].map(a => {
+    const c = cur.get(a) || 0, p = (prev.get(a) || 0) / (prevYears.length || 1);
+    return { a, c, p };
+  }).sort((x, y) => (y.c + y.p) - (x.c + x.p)).slice(0, 10);
+  if (!list.length) { $('now').innerHTML = '<p class="note">Ingen treff med dagens filtre.</p>'; return; }
+  $('now').innerHTML = '<table><tr><th>Område</th><th class="n">I år</th><th class="n">Snitt tidl.</th><th class="n">Endring</th></tr>' +
+    list.map(o => {
+      const ch = o.p > 0 ? (o.c - o.p) / o.p * 100 : null;
+      const cls = ch == null ? '' : ch >= 0 ? 'up' : 'down';
+      return '<tr class="click" data-a="' + o.a + '"><td>' + esc(areaLabel(D.areas[o.a])) + '</td><td class="n">' + tonn(o.c) + ' t</td><td class="n">' + tonn(o.p) + ' t</td><td class="n ' + cls + '">' + (ch == null ? 'ny' : (ch >= 0 ? '+' : '') + ni.format(ch) + ' %') + '</td></tr>';
+    }).join('') + '</table>';
+  bindAreaClicks($('now'));
+}
+
+function bindAreaClicks(root) {
+  root.querySelectorAll('tr[data-a]').forEach(tr => tr.onclick = () => {
+    const a = D.areas[+tr.dataset.a];
+    if (map && a.lat != null) { map.setView([a.lat, a.lon], 8); const m = areaMarkers[+tr.dataset.a]; if (m) m.openPopup(); document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  });
+}
+
+function renderAreas(rows) {
+  const by = new Map(), wk = new Map();
+  rows.forEach(r => {
+    let o = by.get(r[3]); if (!o) { o = { kg: 0, docs: 0, boats: new Set() }; by.set(r[3], o); wk.set(r[3], new Array(54).fill(0)); }
+    o.kg += r[7]; o.docs += r[8]; o.boats.add(r[6]); wk.get(r[3])[r[1]] += r[7];
+  });
+  const list = [...by.entries()].sort((a, b) => b[1].kg - a[1].kg).slice(0, 15);
+  if (!list.length) { $('areas').innerHTML = '<p class="note">Ingen treff.</p>'; return; }
+  $('areas').innerHTML = '<table><tr><th>Område</th><th class="n">Tonn</th><th class="n">Leveringer</th><th class="n">Båter</th><th>Best i uke</th></tr>' + list.map(([ai, o]) => {
+    const w = wk.get(ai).map((v, i) => [i, v]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]).sort((a, b) => a - b).join(', ');
+    return '<tr class="click" data-a="' + ai + '"><td>' + esc(areaLabel(D.areas[ai])) + '</td><td class="n">' + tonn(o.kg) + '</td><td class="n">' + ni.format(o.docs) + '</td><td class="n">' + o.boats.size + '</td><td>' + w + '</td></tr>';
+  }).join('') + '</table>';
+  bindAreaClicks($('areas'));
+}
+
+function bars(entries, unit) {
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  return entries.map(e => '<div class="bar"><div class="lbl" title="' + esc(e[0]) + '">' + esc(e[0]) + '</div><div class="track"><div class="fill" style="width:' + (e[1] / max * 100) + '%"></div></div><div class="val">' + tonn(e[1]) + ' t</div></div>').join('');
+}
+function renderLanding(rows) {
+  const kom = new Map(), mot = new Map();
+  rows.forEach(r => {
+    const k = D.kommuner[r[4]]; const kn = k.n + (k.f && k.f !== 'Ukjent' ? ' (' + k.f + ')' : '');
+    kom.set(kn, (kom.get(kn) || 0) + r[7]);
+    const m = D.mottak[r[5]]; mot.set(m, (mot.get(m) || 0) + r[7]);
+  });
+  const k = [...kom.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+  $('kom').innerHTML = k.length ? bars(k) : '<p class="note">Ingen treff.</p>';
+  const m = [...mot.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+  $('mot').innerHTML = m.length ? bars(m) + '<p class="note">Navn på mottaket finnes ikke i de åpne dataene, bare godkjenningsnummeret.</p>' : '<p class="note">Ingen treff.</p>';
+}
+
+function renderBoats(rows) {
+  const by = new Map();
+  rows.forEach(r => {
+    let o = by.get(r[6]); if (!o) { o = { v: r[6], kg: 0, docs: 0, areas: new Map() }; by.set(r[6], o); }
+    o.kg += r[7]; o.docs += r[8]; o.areas.set(r[3], (o.areas.get(r[3]) || 0) + r[7]);
+  });
+  const list = [...by.values()].map(o => {
+    const v = D.vessels[o.v]; const top = [...o.areas.entries()].sort((a, b) => b[1] - a[1])[0];
+    return { n: v.n, reg: v.reg, len: v.len || 0, kg: o.kg, docs: o.docs, per: o.docs ? o.kg / o.docs : 0, area: top ? areaLabel(D.areas[top[0]]) : '' };
+  });
+  const k = boatSort.k; list.sort((a, b) => (typeof a[k] === 'string' ? a[k].localeCompare(b[k], 'nb') : a[k] - b[k]) * boatSort.dir);
+  const head = [['n', 'Båt', ''], ['len', 'Lengde', 'n'], ['kg', 'Tonn', 'n'], ['docs', 'Leveringer', 'n'], ['per', 'kg/levering', 'n'], ['area', 'Mest fisket i', '']];
+  $('boats').innerHTML = '<table><tr>' + head.map(h => '<th class="sort ' + h[2] + '" data-k="' + h[0] + '">' + h[1] + (boatSort.k === h[0] ? (boatSort.dir < 0 ? ' ▼' : ' ▲') : '') + '</th>').join('') + '</tr>' +
+    list.slice(0, 40).map(b => '<tr><td>' + esc(b.n) + ' <span style="color:#5d6f7a">' + esc(b.reg) + '</span></td><td class="n">' + (b.len ? nf.format(b.len) + ' m' : '–') + '</td><td class="n">' + tonn(b.kg) + '</td><td class="n">' + ni.format(b.docs) + '</td><td class="n">' + ni.format(b.per) + '</td><td>' + esc(b.area) + '</td></tr>').join('') +
+    '</table><p class="note">Viser de 40 øverste av ' + list.length + ' båter.</p>';
+  $('boats').querySelectorAll('th.sort').forEach(th => th.onclick = () => {
+    const kk = th.dataset.k; boatSort = { k: kk, dir: boatSort.k === kk ? -boatSort.dir : (kk === 'n' || kk === 'area' ? 1 : -1) }; renderBoats(rows);
+  });
+}
+</script>
+</body>
+</html>
