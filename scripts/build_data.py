@@ -21,7 +21,8 @@ from datetime import date, datetime, timezone
 
 BASE_URL = "https://register.fiskeridir.no/uttrekk/"
 JUKSA = {"33"}
-SALGSLAG = {"6": "Surofi", "7": "Norges Råfisklag"}
+GARN = {"20", "21", "22"}
+SALGSLAG = {"6": "Surofi", "7": "Norges Råfisklag", "3": "Fiskehav (Rogaland)", "2": "Fiskehav (Skagerak)", "8": "Norges Sildesalgslag"}
 
 # Kolonnenavn slik de er dokumentert. Sammenligningen ignorerer store/sma
 # bokstaver, mellomrom og tegnsetting, og ae/o/a tas for ae/o/a.
@@ -149,6 +150,7 @@ def download(url, dest):
 def process_zip(zpath):
     """Leser en ar-fil og returnerer aggregerte juksa-rader."""
     agg = defaultdict(lambda: [0.0, set()])
+    other = {}
     max_landing = None
     total_lines = 0
     kept = 0
@@ -170,15 +172,26 @@ def process_zip(zpath):
             g = lambda row, k: row[idx[k]] if k in idx and idx[k] < len(row) else ""  # noqa: E731
             for row in reader:
                 total_lines += 1
-                if code(g(row, "redskap_kode")) not in JUKSA:
-                    continue
+                red = code(g(row, "redskap_kode"))
                 sl = code(g(row, "salgslag_kode"))
-                if sl not in SALGSLAG:
+                rname = (g(row, "redskap") or "").strip()
+                art = (g(row, "art") or g(row, "art_kode") or "Ukjent").strip()
+                is_juksa = red in JUKSA
+                # Norges Sildesalgslag: makrell tatt på garn eller dorg
+                is_mak = (sl == "8" and "makrell" in art.lower() and not is_juksa and
+                          (red in GARN or "dorg" in rname.lower() or "garn" in rname.lower()))
+                if not (is_juksa or is_mak):
                     continue
+                gear = "Juksa/pilk" if is_juksa else (rname or ("Redskap " + red)).capitalize()
                 kg = num(g(row, "rundvekt")) if "rundvekt" in idx else None
                 if kg is None:
                     kg = num(g(row, "produktvekt"))
                 if not kg or kg <= 0:
+                    continue
+                if sl not in SALGSLAG:
+                    if not is_juksa:
+                        continue
+                    other[sl or "?"] = other.get(sl or "?", 0) + kg
                     continue
                 d_catch = parse_date(g(row, "fangstdato"))
                 d_land = parse_date(g(row, "landingsdato"))
@@ -192,7 +205,6 @@ def process_zip(zpath):
                     week = 52
                 if d_land and (max_landing is None or d_land > max_landing):
                     max_landing = d_land
-                art = (g(row, "art") or g(row, "art_kode") or "Ukjent").strip()
                 ho = code(g(row, "ho_kode"))
                 lok = code(g(row, "lok_kode"))
                 lat, lon = num(g(row, "lat")), num(g(row, "lon"))
@@ -206,7 +218,7 @@ def process_zip(zpath):
                     round(lon, 3) if lon is not None else None,
                     (g(row, "kommune") or "").strip(), (g(row, "fylke") or "").strip(),
                     (g(row, "mottak") or "").strip(), (g(row, "reg") or "").strip(),
-                    (g(row, "navn") or "").strip(), lengde, sl,
+                    (g(row, "navn") or "").strip(), lengde, sl, gear,
                 )
                 a = agg[key]
                 a[0] += kg
@@ -214,11 +226,11 @@ def process_zip(zpath):
                 kept += 1
     print("  %d linjer lest, %d juksa-linjer, %d grupper" % (total_lines, kept, len(agg)), flush=True)
     rows = [list(k) + [round(v[0]), len(v[1])] for k, v in agg.items()]
-    return {"maxLanding": max_landing.isoformat() if max_landing else None, "rows": rows}
+    return {"maxLanding": max_landing.isoformat() if max_landing else None, "rows": rows, "other": {k: round(v) for k, v in other.items()}}
 
 
 def get_year(year, args, refresh):
-    cache = os.path.join(args.cache_dir, "agg_%d.json" % year) if args.cache_dir else None
+    cache = os.path.join(args.cache_dir, "agg3_%d.json" % year) if args.cache_dir else None
     if cache and os.path.exists(cache) and not refresh:
         print("%d: bruker lagret resultat" % year, flush=True)
         with open(cache, encoding="utf-8") as f:
@@ -286,8 +298,8 @@ def load_buyer_names(cache_dir):
 
 
 def build(results, buyer_names=None):
-    sp_l, ar_l, ko_l, mo_l, ve_l = [], [], [], [], []
-    sp_i, ar_i, ko_i, mo_i, ve_i = {}, {}, {}, {}, {}
+    sp_l, ar_l, ko_l, mo_l, ve_l, ge_l = [], [], [], [], [], []
+    sp_i, ar_i, ko_i, mo_i, ve_i, ge_i = {}, {}, {}, {}, {}, {}
 
     def get(index, lst, key, val):
         if key not in index:
@@ -297,11 +309,14 @@ def build(results, buyer_names=None):
 
     out_rows = []
     latest = None
+    other_total = {}
     for res in results:
         if res.get("maxLanding") and (latest is None or res["maxLanding"] > latest):
             latest = res["maxLanding"]
+        for k, v in (res.get("other") or {}).items():
+            other_total[k] = other_total.get(k, 0) + v
         for r in res["rows"]:
-            (year, week, art, area, ho, ho_name, lat, lon, kom, fyl, mot, reg, navn, lengde, sl, kg, docs) = r
+            (year, week, art, area, ho, ho_name, lat, lon, kom, fyl, mot, reg, navn, lengde, sl, gear, kg, docs) = r
             si = get(sp_i, sp_l, art, art)
             ai = get(ar_i, ar_l, area, {"k": area, "lat": lat, "lon": lon, "ho": ho, "hoName": ho_name})
             ki = get(ko_i, ko_l, (kom, fyl), {"n": kom or "Ukjent", "f": fyl or "Ukjent"})
@@ -309,7 +324,8 @@ def build(results, buyer_names=None):
             vi = get(ve_i, ve_l, (reg, navn), {"reg": reg, "n": navn or reg or "Ukjent", "len": lengde})
             if lengde and not ve_l[vi]["len"]:
                 ve_l[vi]["len"] = lengde
-            out_rows.append([year, week, si, ai, ki, mi, vi, kg, docs, int(sl)])
+            gi = get(ge_i, ge_l, gear, gear)
+            out_rows.append([year, week, si, ai, ki, mi, vi, kg, docs, int(sl), gi])
     years = sorted({r[0] for r in out_rows})
     mottak_navn = {}
     for m in mo_l:
@@ -321,12 +337,14 @@ def build(results, buyer_names=None):
         "mottakNavn": mottak_navn,
         "meta": {
             "updated": datetime.now(timezone.utc).isoformat(timespec="minutes"),
+            "andreSalgslag": other_total,
             "latestLanding": latest,
             "years": years,
             "rows": len(out_rows),
             "kilde": "Fiskeridirektoratet, åpne fangstdata (sluttseddel), NLOD",
         },
         "salgslag": {str(k): v for k, v in SALGSLAG.items()},
+        "redskap": ge_l,
         "species": sp_l,
         "areas": ar_l,
         "kommuner": ko_l,
