@@ -66,6 +66,8 @@
     <details id="yrDet"><summary>År</summary><div class="pop" id="yrList"></div></details>
     <label>Fra uke<input type="number" id="w1" min="1" max="53"></label>
     <label>Til uke<input type="number" id="w2" min="1" max="53"></label>
+    <button id="yrNow" title="Viser bare siste år i dataene">Bare i år</button>
+    <button id="yrAll">Alle år</button>
     <button id="nowBtn" class="primary" title="Viser uken vi er i nå og tre uker før og etter">Samme tid som nå</button>
     <button id="allBtn">Hele året</button>
     <label>Landing i fylke<select id="fySel"></select></label>
@@ -74,6 +76,7 @@
   </div>
 
   <div class="kpis" id="kpis"></div>
+  <p class="note" id="sel" style="margin:-4px 2px 12px"></p>
 
   <div class="grid">
     <div class="card full"><h2>Kart <small>sirkelstørrelse = fangstmengde i valgt utvalg. Rutene er grove (flere mil), ikke enkeltplasser.</small></h2><div id="map"></div></div>
@@ -82,6 +85,7 @@
     <div class="card"><h2>Beste områder <small>trykk på en rad for å vise den på kartet</small></h2><div id="areas"></div></div>
     <div class="card"><h2>Hvor landes fangsten <small>kommune</small></h2><div id="kom"></div></div>
     <div class="card"><h2>Mottak <small>kjøper / godkjenningsnummer</small></h2><div id="mot"></div></div>
+    <div class="card full" id="mineCard" hidden><h2>Min båt – uke for uke <small>rundvekt per år, uke, art og område. Sammenlign med sluttsedlene dine.</small></h2><div id="mine"></div></div>
     <div class="card full"><h2>Båter <small>trykk på overskriftene for å sortere</small></h2><div id="boats"></div></div>
   </div>
   <p class="note" id="foot"></p>
@@ -107,6 +111,8 @@ function lenGroup(l) {
   if (l < 21) return '15–20,9 m';
   return '21 m og over';
 }
+// Gjør søk tolerant: "VA 9 K", "VA-9-K" og "VA0009K" blir det samme
+const nk = s => String(s || '').toLowerCase().replace(/[^a-z0-9æøå]/g, '').replace(/([a-zæøå])0+(?=\d)/g, '$1');
 const LEN_GROUPS = ['Under 11 m', '11–14,9 m', '15–20,9 m', '21 m og over', 'Ukjent lengde'];
 const areaLabel = a => (a.hoName ? a.hoName + ' ' : '') + '(' + a.k + ')';
 
@@ -117,7 +123,7 @@ fetch('data/juksa.json', { cache: 'no-cache' })
 
 function init(data) {
   D = data;
-  D.vessels.forEach(v => { v.lg = lenGroup(v.len); v.s = ((v.n || '') + ' ' + (v.reg || '')).toLowerCase(); });
+  D.vessels.forEach(v => { v.lg = lenGroup(v.len); v.s = nk(v.n) + '|' + nk(v.reg); });
   const tc = s => (s && s === s.toUpperCase()) ? s.toLowerCase().replace(/(^|[\s\-\/'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : s;
   D.kommuner.forEach(k => { k.n = tc(k.n); k.f = tc(k.f); });
   const meta = D.meta;
@@ -165,7 +171,10 @@ function init(data) {
   $('slSel').onchange = e => { state.sl = e.target.value; update(); };
   $('fySel').onchange = e => { state.fylke = e.target.value; update(); };
   $('lnSel').onchange = e => { state.len = e.target.value; update(); };
-  $('boatIn').oninput = e => { state.boat = e.target.value.trim().toLowerCase(); update(); };
+  $('boatIn').oninput = e => { state.boat = nk(e.target.value); update(); };
+  const setYears = ys => { state.years = new Set(ys); document.querySelectorAll('[data-yr]').forEach(c => { c.checked = state.years.has(+c.dataset.yr); }); update(); };
+  $('yrNow').onclick = () => setYears([curYear]);
+  $('yrAll').onclick = () => setYears(D.meta.years);
   $('w1').onchange = $('w2').onchange = () => { state.w1 = Math.max(1, Math.min(53, +$('w1').value || 1)); state.w2 = Math.max(state.w1, Math.min(53, +$('w2').value || 53)); $('w1').value = state.w1; $('w2').value = state.w2; update(); };
   $('allBtn').onclick = () => { state.w1 = 1; state.w2 = 53; $('w1').value = 1; $('w2').value = 53; update(); };
   $('nowBtn').onclick = () => { state.w1 = Math.max(1, curWeek - 3); state.w2 = Math.min(53, curWeek + 3); $('w1').value = state.w1; $('w2').value = state.w2; update(); };
@@ -195,7 +204,36 @@ function update() {
   renderAreas(rows);
   renderLanding(rows);
   renderBoats(rows);
+  renderMine(rows);
+  renderSel();
   $('foot').innerHTML = 'Kilde: ' + esc(D.meta.kilde) + '. Tallene er rundvekt i kg/tonn fra sluttsedler og kommer med noen dagers forsinkelse. Fangstområdet er hovedområde og lokasjonsrute fra sluttseddelen og har variabel kvalitet. Ved flere områder på samme tur står bare det viktigste. Dette er historikk som hjelpemiddel til planlegging, ikke en garanti for hvor fisken står nå.';
+}
+
+function renderSel() {
+  const ys = [...state.years].sort(), allY = D.meta.years;
+  const sp = state.sp.size === D.species.length ? 'alle arter' : state.sp.size <= 3 ? [...state.sp].map(i => D.species[i]).join(', ') : state.sp.size + ' arter';
+  const yr = ys.length === allY.length ? allY[0] + '–' + allY[allY.length - 1] + ' (alle år samlet)' : (ys.join(', ') || 'ingen år');
+  const parts = [sp, state.sl === 'alle' ? 'begge salgslag' : D.salgslag[state.sl], 'år: ' + yr, 'uke ' + state.w1 + '–' + state.w2];
+  if (state.fylke) parts.push('landing i ' + state.fylke);
+  if (state.len) parts.push(state.len);
+  if (state.boat) parts.push('båt: «' + $('boatIn').value.trim() + '»');
+  $('sel').innerHTML = '<b>Utvalget nå:</b> ' + esc(parts.join(' · '));
+}
+
+function renderMine(rows) {
+  $('mineCard').hidden = !state.boat;
+  if (!state.boat) return;
+  const by = new Map();
+  rows.forEach(r => {
+    const k = r[0] + '|' + r[1] + '|' + r[2] + '|' + r[3] + '|' + r[4] + '|' + r[6];
+    let o = by.get(k); if (!o) { o = { y: r[0], w: r[1], sp: r[2], a: r[3], k: r[4], v: r[6], kg: 0, docs: 0 }; by.set(k, o); }
+    o.kg += r[7]; o.docs += r[8];
+  });
+  const list = [...by.values()].sort((a, b) => b.y - a.y || b.w - a.w);
+  if (!list.length) { $('mine').innerHTML = '<p class="note">Ingen treff for båten med dagens filtre. Sjekk art, år og uker i filtrene over.</p>'; return; }
+  $('mine').innerHTML = '<table><tr><th>År</th><th>Uke</th><th>Båt</th><th>Art</th><th>Område</th><th>Landet i</th><th class="n">kg rundvekt</th><th class="n">Leveringer</th></tr>' +
+    list.slice(0, 80).map(o => '<tr><td>' + o.y + '</td><td>' + o.w + '</td><td>' + esc(D.vessels[o.v].n) + '</td><td>' + esc(D.species[o.sp]) + '</td><td>' + esc(areaLabel(D.areas[o.a])) + '</td><td>' + esc(D.kommuner[o.k].n) + '</td><td class="n">' + ni.format(o.kg) + '</td><td class="n">' + o.docs + '</td></tr>').join('') +
+    '</table>' + (list.length > 80 ? '<p class="note">Viser de 80 nyeste av ' + list.length + ' rader.</p>' : '');
 }
 
 function renderKpis(rows) {
