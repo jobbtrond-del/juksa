@@ -65,7 +65,7 @@
 </header>
 <main>
   <details class="card" id="help"><summary>Slik bruker du siden</summary>
-    <p class="note">Velg art, år og uker i filtrene. Kartet, sesongkurven og listene under viser bare det du har valgt. «Samme tid som nå» viser uken vi er i og tre uker før og etter, for alle år du har valgt. Tallene er rundvekt fra sluttsedlene, og oppdateres hver natt. Standard er juksa. Knappen «Makrell garn/dorg» viser makrell levert til Sildesalgslaget, «Alle arter på juksa» viser alle fiskeslag tatt på juksa, og «Torsk på juksa» tar deg tilbake til torsk. Skriv båtnavn eller fiskerimerke i «Min båt» for å se bare din egen fangst. Tøm feltet for å se alle.</p>
+    <p class="note">Velg art, år og uker i filtrene. Kartet, sesongkurven og listene under viser bare det du har valgt. «Samme tid som nå» viser uken vi er i og tre uker før og etter, for alle år du har valgt. Tallene er rundvekt fra sluttsedlene, og oppdateres hver natt. Standard er juksa. Knappen «Makrell garn/dorg» viser makrell levert til Sildesalgslaget, «Alle arter på juksa» viser alle fiskeslag tatt på juksa, og «Torsk på juksa» tar deg tilbake til torsk. Skriv båtnavn eller fiskerimerke i «Min båt» for å se bare din egen fangst. Tøm feltet for å se alle. I Fiskehav (tidligere Rogaland og Skagerak) ligger alle redskaper og alle arter. Velg dem i menyene Redskap og Art. For de andre salgslagene er det bare juksa, og makrell på garn/dorg i Sildesalgslaget.</p>
   </details>
   <div class="card filters" id="filters" hidden>
     <details id="spDet"><summary>Art</summary><div class="pop" id="spList"></div></details>
@@ -143,7 +143,7 @@ function init(data) {
   D.kommuner.forEach(k => { k.n = tc(k.n); k.f = tc(k.f); });
   const meta = D.meta;
   const upd = new Date(meta.updated);
-  $('sub').textContent = 'Siste landing i dataene: ' + (meta.latestLanding || 'ukjent') + ' · Oppdatert ' + upd.toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' }) + ' · Juksa i alle salgslag, og makrell på garn/dorg i Sildesalgslaget';
+  $('sub').textContent = 'Siste landing i dataene: ' + (meta.latestLanding || 'ukjent') + ' · Oppdatert ' + upd.toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' }) + ' · Juksa i alle salgslag, alle redskaper og arter i Fiskehav, og makrell på garn/dorg i Sildesalgslaget';
   if (meta.latestLanding) {
     const d = new Date(meta.latestLanding + 'T00:00:00Z');
     const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -167,7 +167,7 @@ function init(data) {
   D.redskap = D.redskap || ['Juksa/pilk'];
   juksaIdx = Math.max(0, D.redskap.indexOf('Juksa/pilk'));
   state.ge = String(juksaIdx);
-  $('geSel').innerHTML = '<option value="alle">Alle</option>' + D.redskap.map((g, i) => '<option value="' + i + '">' + esc(g) + '</option>').join('');
+  $('geSel').innerHTML = '<option value="alle">Alle</option>' + D.redskap.map((g, i) => [g, i]).sort((a, b) => a[0] === 'Juksa/pilk' ? -1 : b[0] === 'Juksa/pilk' ? 1 : a[0].localeCompare(b[0], 'nb')).map(([g, i]) => '<option value="' + i + '">' + esc(g) + '</option>').join('');
   $('geSel').value = state.ge;
   $('slSel').innerHTML = '<option value="alle">Alle</option>' + Object.entries(D.salgslag).map(([k, v]) => '<option value="' + k + '">' + esc(v) + '</option>').join('');
   const fylker = [...new Set(D.kommuner.map(k => k.f))].sort((a, b) => a.localeCompare(b, 'nb'));
