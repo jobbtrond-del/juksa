@@ -34,7 +34,7 @@ jobs:
           restore-keys: juksa-cache-
 
       - name: Bygg data fra Fiskeridirektoratet
-        run: python scripts/build_data.py --out _site/data/juksa.json --years 5
+        run: python scripts/build_data.py --out _site/data/juksa.json --years 15
 
       - name: Legg til nettsiden
         run: cp index.html _site/index.html
