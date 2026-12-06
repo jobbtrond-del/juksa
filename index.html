@@ -61,14 +61,18 @@
 </header>
 <main>
   <details class="card" id="help"><summary>Slik bruker du siden</summary>
-    <p class="note">Velg art, år og uker i filtrene. Kartet, sesongkurven og listene under viser bare det du har valgt. «Samme tid som nå» viser uken vi er i og tre uker før og etter, for alle år du har valgt. Tallene er rundvekt fra sluttsedlene (juksa, Norges Råfisklag og Surofi), og oppdateres hver natt. Skriv båtnavn eller fiskerimerke i «Min båt» for å se bare din egen fangst. Tøm feltet for å se alle.</p>
+    <p class="note">Velg art, år og uker i filtrene. Kartet, sesongkurven og listene under viser bare det du har valgt. «Samme tid som nå» viser uken vi er i og tre uker før og etter, for alle år du har valgt. Tallene er rundvekt fra sluttsedlene, og oppdateres hver natt. Standard er juksa. Knappen «Makrell garn/dorg» viser makrell levert til Sildesalgslaget, «Alle arter på juksa» viser alle fiskeslag tatt på juksa, og «Torsk på juksa» tar deg tilbake til torsk. Skriv båtnavn eller fiskerimerke i «Min båt» for å se bare din egen fangst. Tøm feltet for å se alle.</p>
   </details>
   <div class="card filters" id="filters" hidden>
     <details id="spDet"><summary>Art</summary><div class="pop" id="spList"></div></details>
     <label>Salgslag<select id="slSel"></select></label>
+    <label>Redskap<select id="geSel"></select></label>
     <details id="yrDet"><summary>År</summary><div class="pop" id="yrList"></div></details>
     <label>Fra uke<input type="number" id="w1" min="1" max="53"></label>
     <label>Til uke<input type="number" id="w2" min="1" max="53"></label>
+    <button id="mkBtn" title="Makrell på garn og dorg levert til Norges Sildesalgslag">Makrell garn/dorg</button>
+    <button id="akBtn" title="Alle fiskeslag tatt på juksa/pilk">Alle arter på juksa</button>
+    <button id="jkBtn" title="Tilbake til torsk på juksa">Torsk på juksa</button>
     <button id="yrNow" title="Viser bare siste år i dataene">Bare i år</button>
     <button id="yrAll">Alle år</button>
     <button id="nowBtn" class="primary" title="Viser uken vi er i nå og tre uker før og etter">Samme tid som nå</button>
@@ -104,7 +108,7 @@ const ni = new Intl.NumberFormat('nb-NO', {maximumFractionDigits: 0});
 const tonn = kg => nf.format(kg / 1000);
 const PALETTE = ['#a9bfca', '#7ea3b6', '#4c8aa8', '#e0a030', '#c0392b', '#6a4c93', '#2a9d8f'];
 let D, curYear, curWeek, map, layer, areaMarkers = {};
-const state = { sp: new Set(), sl: 'alle', years: new Set(), w1: 1, w2: 53, fylke: '', len: '', boat: '' };
+const state = { sp: new Set(), sl: 'alle', ge: 'juksa', years: new Set(), w1: 1, w2: 53, fylke: '', len: '', boat: '' };
 let boatSort = { k: 'kg', dir: -1 };
 
 function lenGroup(l) {
@@ -131,7 +135,7 @@ function init(data) {
   D.kommuner.forEach(k => { k.n = tc(k.n); k.f = tc(k.f); });
   const meta = D.meta;
   const upd = new Date(meta.updated);
-  $('sub').textContent = 'Siste landing i dataene: ' + (meta.latestLanding || 'ukjent') + ' · Oppdatert ' + upd.toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' }) + ' · Surofi og Norges Råfisklag';
+  $('sub').textContent = 'Siste landing i dataene: ' + (meta.latestLanding || 'ukjent') + ' · Oppdatert ' + upd.toLocaleString('nb-NO', { dateStyle: 'medium', timeStyle: 'short' }) + ' · Juksa i alle salgslag, og makrell på garn/dorg i Sildesalgslaget';
   if (meta.latestLanding) {
     const d = new Date(meta.latestLanding + 'T00:00:00Z');
     const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -152,7 +156,12 @@ function init(data) {
   $('yrList').innerHTML = meta.years.map(y => '<label><input type="checkbox" data-yr="' + y + '" checked> ' + y + '</label>').join('');
   meta.years.forEach(y => state.years.add(y));
 
-  $('slSel').innerHTML = '<option value="alle">Begge</option>' + Object.entries(D.salgslag).map(([k, v]) => '<option value="' + k + '">' + esc(v) + '</option>').join('');
+  D.redskap = D.redskap || ['Juksa/pilk'];
+  const juksaIdx = Math.max(0, D.redskap.indexOf('Juksa/pilk'));
+  state.ge = String(juksaIdx);
+  $('geSel').innerHTML = '<option value="alle">Alle</option>' + D.redskap.map((g, i) => '<option value="' + i + '">' + esc(g) + '</option>').join('');
+  $('geSel').value = state.ge;
+  $('slSel').innerHTML = '<option value="alle">Alle</option>' + Object.entries(D.salgslag).map(([k, v]) => '<option value="' + k + '">' + esc(v) + '</option>').join('');
   const fylker = [...new Set(D.kommuner.map(k => k.f))].sort((a, b) => a.localeCompare(b, 'nb'));
   $('fySel').innerHTML = '<option value="">Alle</option>' + fylker.map(f => '<option>' + esc(f) + '</option>').join('');
   $('lnSel').innerHTML = '<option value="">Alle</option>' + LEN_GROUPS.map(f => '<option>' + f + '</option>').join('');
@@ -171,6 +180,19 @@ function init(data) {
   $('yrList').addEventListener('change', e => {
     if (e.target.dataset.yr) { const y = +e.target.dataset.yr; e.target.checked ? state.years.add(y) : state.years.delete(y); update(); }
   });
+  $('geSel').onchange = e => { state.ge = e.target.value; update(); };
+  const setSp = set => { state.sp = set; document.querySelectorAll('[data-sp]').forEach(c => { c.checked = set.has(+c.dataset.sp); }); };
+  $('mkBtn').onclick = () => {
+    const mk = new Set(D.species.map((n, i) => /makrell/i.test(n) ? i : -1).filter(i => i >= 0));
+    setSp(mk); state.sl = '8'; $('slSel').value = '8'; state.ge = 'alle'; $('geSel').value = 'alle';
+    setYears(D.meta.years, true); setWeeks(1, 53); update();
+  };
+  $('akBtn').onclick = () => {
+    setSp(new Set(D.species.map((n, i) => i))); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = String(juksaIdx); $('geSel').value = state.ge; update();
+  };
+  $('jkBtn').onclick = () => {
+    setSp(torskSet); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = String(juksaIdx); $('geSel').value = state.ge; update();
+  };
   $('slSel').onchange = e => { state.sl = e.target.value; update(); };
   $('fySel').onchange = e => { state.fylke = e.target.value; update(); };
   $('lnSel').onchange = e => { state.len = e.target.value; update(); };
@@ -181,11 +203,11 @@ function init(data) {
     const had = !!state.boat;
     state.boat = nk(e.target.value);
     if (state.boat && !had) {
-      // Når du søker på en båt: vis alle år, hele året og begge salgslag
-      saved = { years: [...state.years], w1: state.w1, w2: state.w2, sl: state.sl };
-      setYears(D.meta.years, true); setWeeks(1, 53); state.sl = 'alle'; $('slSel').value = 'alle';
+      // Når du søker på en båt: vis alle år, hele året og alle salgslag
+      saved = { years: [...state.years], w1: state.w1, w2: state.w2, sl: state.sl, ge: state.ge };
+      setYears(D.meta.years, true); setWeeks(1, 53); state.sl = 'alle'; $('slSel').value = 'alle'; state.ge = 'alle'; $('geSel').value = 'alle';
     } else if (!state.boat && had && saved) {
-      setYears(saved.years, true); setWeeks(saved.w1, saved.w2); state.sl = saved.sl; $('slSel').value = saved.sl; saved = null;
+      setYears(saved.years, true); setWeeks(saved.w1, saved.w2); state.sl = saved.sl; $('slSel').value = saved.sl; state.ge = saved.ge; $('geSel').value = saved.ge; saved = null;
     }
     update();
   };
@@ -203,6 +225,7 @@ function init(data) {
 function pass(r, useYears, useWeeks) {
   if (!state.sp.has(r[2])) return false;
   if (state.sl !== 'alle' && String(r[9]) !== state.sl) return false;
+  if (state.ge !== 'alle' && String(r[10]) !== state.ge) return false;
   if (state.fylke && D.kommuner[r[4]].f !== state.fylke) return false;
   if (state.len && D.vessels[r[6]].lg !== state.len) return false;
   if (state.boat && !D.vessels[r[6]].s.includes(state.boat)) return false;
@@ -229,7 +252,7 @@ function renderSel() {
   const ys = [...state.years].sort(), allY = D.meta.years;
   const sp = state.sp.size === D.species.length ? 'alle arter' : state.sp.size <= 3 ? [...state.sp].map(i => D.species[i]).join(', ') : state.sp.size + ' arter';
   const yr = ys.length === allY.length ? allY[0] + '–' + allY[allY.length - 1] + ' (alle år samlet)' : (ys.join(', ') || 'ingen år');
-  const parts = [sp, state.sl === 'alle' ? 'begge salgslag' : D.salgslag[state.sl], 'år: ' + yr, 'uke ' + state.w1 + '–' + state.w2];
+  const parts = [sp, state.ge === 'alle' ? 'alle redskap' : D.redskap[+state.ge], state.sl === 'alle' ? 'alle salgslag' : D.salgslag[state.sl], 'år: ' + yr, 'uke ' + state.w1 + '–' + state.w2];
   if (state.fylke) parts.push('landing i ' + state.fylke);
   if (state.len) parts.push(state.len);
   if (state.boat) parts.push('båt: «' + $('boatIn').value.trim() + '»');
